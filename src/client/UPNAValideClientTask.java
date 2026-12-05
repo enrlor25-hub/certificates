@@ -101,7 +101,17 @@ final class UPNAValideClientTask {
 
     // Construir el objeto Document a partir del contenido del fichero de firma
     // En su caso, hay que atrapar, registrar excepciones y devolver null.
-
+    
+    try {
+        final DocumentBuilder built=PARSER_FACTORY.newDocumentBuilder();
+        return built.parse(signatureFile);
+    }catch(final ParserConfigurationException ex){
+        LOGGER.log(Level.SEVERE,"problema di configurazione",ex);
+    }catch(final SAXException ex){
+        LOGGER.log(Level.WARNING,"formato file non corretto",ex);
+    }catch(final IOException ex){
+        LOGGER.log(Level.WARNING,"problema Input/Output",ex);
+    }
     return null;
 
   }
@@ -110,17 +120,40 @@ final class UPNAValideClientTask {
 
     // 1: extraer nombre de algoritmo de resumen digital e instanciar objeto
     // 2: extraer resumen digital contenido en el documento de firma
-    // 3: obtener resumen digital del contenido del documento
-    // 4: comparar ambos resúmenes
+    final XsignatureParser parser=new XsignatureParser();
+    final MessageDigest mess;
+    final String resume;
     
-    // 1: se extrae el nombre de algoritmo de resumen digital
-    //    y se instancia un objeto de clase MessageDigest.
-
-    // 2: se extrae el resumen contenido en el documento de firma
-
-    // 3: se obtiene resumen digital del contenido del documento.
-
-    // 4: comparación de ambos resúmenes
+    try {
+        final String algoritmo=parser.getDigestAlgorithm(xsignature).trim();
+        mess=MessageDigest.getInstance(algoritmo);
+        resume=parser.getDigestValue(xsignature).trim();
+    }catch(final NoSuchAlgorithmException ex){
+        LOGGER.log(Level.WARNING,"algoritmo non corretto",ex);
+        return false;
+    }catch(final IllegalArgumentException ex){
+        LOGGER.log(Level.WARNING,"documento non corretto",ex);
+        return false;
+    }
+    
+    
+    // 3: obtener resumen digital del contenido del documento
+    final String digest;
+    try(final FileInputStream fileIn=new FileInputStream(documentFile);
+            final DeflaterInputStream defIn=new DeflaterInputStream(fileIn);
+            final DigestOutputStream in=new DigestOutputStream(OutputStream.nullOutputStream(),mess)){
+        defIn.transferTo(in);
+        digest=Base64.getEncoder().encodeToString(mess.digest());
+    }catch(final FileNotFoundException ex){
+        LOGGER.log(Level.WARNING,"documento non trovato",ex);
+        throw ex;
+    }catch(final IOException ex){
+        LOGGER.log(Level.WARNING,"problema Input/Output",ex);
+        return false;
+    }
+    
+    
+    // 4: comparar ambos resúmenes
     return (digest.compareTo(resume) == 0);
 
   }
@@ -128,10 +161,41 @@ final class UPNAValideClientTask {
   private boolean verifySignature () throws IOException, URISyntaxException {
     
     // 1: extraer URI del documento de firma e instanciar objeto de clase URI
+    final XsignatureParser parser=new XsignatureParser();
+    final URI uri;
+    try{
+        uri=new URI(parser.getServerURI(xsignature).trim());
+    }catch(final URISyntaxException ex){
+        LOGGER.log(Level.WARNING,"uri non corretta",ex);
+        throw ex;
+    }catch(final IllegalArgumentException ex){
+        LOGGER.log(Level.WARNING,"problema Input/Output",ex);
+        return false;
+    }
 
     //2: instanciar un cliente HTTP, realizar la petición y procesar la respuesta
-
-    return false;
+    try{
+        final HttpClient http=HttpClient.newHttpClient();
+        final HttpRequest richiesta=HttpRequest.newBuilder(uri).PUT(HttpRequest.BodyPublishers.ofFile(signatureFile.toPath())).build();
+        final HttpResponse<InputStream> risposta=http.send(richiesta, HttpResponse.BodyHandlers.ofInputStream());
+        
+        
+        if (risposta.statusCode()!=HTTP_OK){
+            LOGGER.log(Level.WARNING,"risposta {0}",risposta.statusCode());
+            return false;
+        }
+        
+        try(final DataInputStream in=new DataInputStream(risposta.body())){
+            return in.readBoolean();
+        }
+    }catch(final InterruptedException ex){
+        LOGGER.log(Level.WARNING,"richiesta interrotta",ex);
+        Thread.currentThread().interrupt();
+        return false;
+    }catch(final IOException ex){
+        LOGGER.log(Level.WARNING,"problema Input/Output",ex);
+        throw ex;
+    }
 
   }
 

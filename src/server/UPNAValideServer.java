@@ -65,12 +65,55 @@ public final class UPNAValideServer {
     // 1: obtención de la factoría de parsers de ficheros de firma XML; hay
     //    que usar el método privado getParserFactory() definido más abajo.
     
+    final DocumentBuilderFactory parser;
+    try {
+        parser= getParserFactory();
+    }catch(final ParserConfigurationException ex){
+        LOGGER.log(Level.SEVERE, "errore nelle configurazione dei parsers",ex);
+        throw ex;
+    }
+    
     // 2: instanciación del manejador de peticiones:
     // - Factoría para instanciar un parser con el que procesar el fichero de firma
     // - Esquema para validar la estructura del documento de firma recibido
     // - Keystore donde buscar la clave pública del autor/a del documento
+    final UPNAValideHandler handler;
+    try{
+        handler=new UPNAValideHandler(parser, schema, keystore);
+    }catch(final ParserConfigurationException ex){
+        LOGGER.log(Level.SEVERE, "errore nelle configurazione dei parsers",ex);
+        throw ex;
+    }
 
     // 3: configuración del servidor HTTPS
+    final SSLContext contesto;
+    try{
+        contesto=SSLContext.getDefault();
+    }catch(final Exception ex){
+        LOGGER.log(Level.SEVERE, "errore nella creazione del contesto",ex);
+        throw ex;
+    }
+    
+    
+    try{
+        this.httpsServer=HttpsServer.create(new InetSocketAddress(port),0);
+        
+    }catch(final BindException ex){
+        LOGGER.log(Level.SEVERE, "porta non disponibile {0}",port);
+        throw ex;
+    }
+    
+    this.httpsServer.setHttpsConfigurator(new HttpsConfigurator(contesto){
+        @Override
+        public void configure (final HttpsParameters parametri){
+            parametri.setSSLParameters(getSSLContext().getDefaultSSLParameters());
+        }
+    });
+    this.httpsServer.createContext(ENDPOINT, handler);
+    this.httpsServer.setExecutor(Executors.newFixedThreadPool(nthreads));
+    this.httpsServer.start();
+    LOGGER.log(Level.INFO, "servizio disponibile in {0}",port);
+    
 
   }
   
